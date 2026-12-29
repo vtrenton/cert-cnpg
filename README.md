@@ -14,15 +14,13 @@ cd cluster && tofu init && tofu apply
 aws eks update-kubeconfig --name cert-cnpg --region us-east-1
 ```
 
-Then install the AWS Load Balancer Controller and the EBS CSI driver by hand,
-with `CLUSTER=cert-cnpg`: see "Manual installs" in the cert-infra README.
-`update-kubeconfig` switches kubectl to this cluster; check with
-`kubectl config current-context` before running Helm.
+Argo CD on the hub installs everything inside the cluster.
 
 ## Switch off
 
-1. `tofu apply -var argo_managed=false`, then wait until the `cert-cnpg-*`
-   Applications on the hub are gone.
+1. `tofu apply -var argo_managed=false`, then wait until the only
+   `cert-cnpg-*` Applications left on the hub are the two `aws-*` ones. They stay
+   to clean up load balancers and volumes, and go away with the cluster.
 2. `tofu apply -var enabled=false`.
 
 The backups are in a bucket owned by cert-infra/bootstrap, so they survive this.

@@ -1,0 +1,106 @@
+# Teleport: its role, its two databases, and its credentials.
+# CNPG issues the client certificate (Secret teleport-client-cert) and renews it.
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: teleport
+  namespace: postgres
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  cluster:
+    name: pg
+  name: teleport
+  login: true
+  # Needed for logical decoding.
+  replication: true
+  clientCertificate:
+    enabled: true
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: teleport-backend
+  namespace: postgres
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  cluster:
+    name: pg
+  name: teleport_backend
+  owner: teleport
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: teleport-audit
+  namespace: postgres
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  cluster:
+    name: pg
+  name: teleport_audit
+  owner: teleport
+---
+# Both push into cert-teleport/postgres in Secrets Manager: {cert, key, ca}.
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: teleport-client-cert
+  namespace: postgres
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  refreshInterval: 1h
+  secretStoreRefs:
+    - kind: ClusterSecretStore
+      name: aws-secrets-manager
+  selector:
+    secret:
+      name: teleport-client-cert
+  data:
+    - match:
+        secretKey: tls.crt
+        remoteRef:
+          remoteKey: cert-teleport/postgres
+          property: cert
+      metadata: &string
+        apiVersion: kubernetes.external-secrets.io/v1alpha1
+        kind: PushSecretMetadata
+        spec:
+          secretPushFormat: string
+    - match:
+        secretKey: tls.key
+        remoteRef:
+          remoteKey: cert-teleport/postgres
+          property: key
+      metadata: *string
+---
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: teleport-ca
+  namespace: postgres
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  refreshInterval: 1h
+  secretStoreRefs:
+    - kind: ClusterSecretStore
+      name: aws-secrets-manager
+  selector:
+    secret:
+      name: pg-ca
+  data:
+    # Only the public certificate. ca.key never leaves this cluster.
+    - match:
+        secretKey: ca.crt
+        remoteRef:
+          remoteKey: cert-teleport/postgres
+          property: ca
+      metadata:
+        apiVersion: kubernetes.external-secrets.io/v1alpha1
+        kind: PushSecretMetadata
+        spec:
+          secretPushFormat: string

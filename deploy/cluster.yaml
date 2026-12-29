@@ -1,0 +1,87 @@
+# Postgres for Teleport and Keycloak: one primary and two replicas, one per AZ.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: pg
+  namespace: postgres
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  instances: 3
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-minimal-trixie@sha256:f438b123b736732a3632dd6475336f28f5ba6f0ae947f0a857d554b03d4d980d
+
+  storage:
+    storageClass: gp3-retain
+    size: 20Gi
+  walStorage:
+    storageClass: gp3-retain
+    size: 10Gi
+
+  resources:
+    requests:
+      cpu: 250m
+      memory: 1Gi
+    limits:
+      memory: 1Gi
+
+  affinity:
+    enablePodAntiAffinity: true
+    podAntiAffinityType: required
+    topologyKey: topology.kubernetes.io/zone
+
+  # CNPG issues and renews the server certificate. Clients on other clusters
+  # connect by this name and check it (sslmode=verify-full).
+  certificates:
+    serverAltDNSNames:
+      - pg.cnpg.cert.internal
+
+  postgresql:
+    parameters:
+      shared_buffers: 256MB
+      # Teleport follows changes through logical decoding with wal2json.
+      wal_level: logical
+      output_plugin_libraries: "pgoutput, test_decoding, wal2json"
+      # A stuck replication slot may not fill the WAL volume.
+      max_slot_wal_keep_size: 4GB
+    extensions:
+      - name: wal2json
+        image:
+          reference: ghcr.io/cloudnative-pg/wal2json:2.7-202612291702-18-trixie
+    # First match wins. Teleport only with its client certificate, Keycloak only
+    # with its password over TLS, everything else is refused.
+    pg_hba:
+      - hostssl teleport_backend teleport all cert
+      - hostssl teleport_audit teleport all cert
+      - hostssl keycloak keycloak all scram-sha-256
+      - host all all all reject
+
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: s3
+        # Folder in the bucket. A rebuilt cluster needs a new one: see README.
+        serverName: pg-1
+
+  managed:
+    services:
+      disabledDefaultServices: ["ro", "r"]
+      additional:
+        # Internal NLB to the primary, reachable only from the VPC.
+        - selectorType: rw
+          serviceTemplate:
+            metadata:
+              name: pg-nlb
+              annotations:
+                external-dns.kubernetes.io/hostname: pg.cnpg.cert.internal
+                service.beta.kubernetes.io/aws-load-balancer-scheme: internal
+                service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: ip
+                # The primary is in one AZ at a time, so all NLB zones must reach it.
+                service.beta.kubernetes.io/aws-load-balancer-attributes: load_balancing.cross_zone.enabled=true
+                # After a failover, drop connections to the old primary quickly.
+                service.beta.kubernetes.io/aws-load-balancer-target-group-attributes: deregistration_delay.timeout_seconds=10,deregistration_delay.connection_termination.enabled=true
+            spec:
+              type: LoadBalancer
+              loadBalancerClass: service.k8s.aws/nlb
+              loadBalancerSourceRanges:
+                - 10.0.0.0/16

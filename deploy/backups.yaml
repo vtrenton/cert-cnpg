@@ -1,0 +1,37 @@
+# Continuous WAL archiving and a daily base backup to S3, kept 30 days.
+# Credentials come from Pod Identity (role cert-cnpg-backup).
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: s3
+  namespace: postgres
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  retentionPolicy: 30d
+  configuration:
+    destinationPath: s3://cert-cnpg-backups-321051512565/
+    s3Credentials:
+      inheritFromIAMRole: true
+    wal:
+      compression: gzip
+    data:
+      compression: gzip
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: daily
+  namespace: postgres
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  # Seconds first: 03:00 UTC every day, plus one right away.
+  schedule: "0 0 3 * * *"
+  immediate: true
+  cluster:
+    name: pg
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io
+  backupOwnerReference: cluster

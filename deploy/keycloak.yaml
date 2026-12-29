@@ -1,0 +1,90 @@
+# Keycloak: its role, its database, and its credentials.
+# CNPG generates the password (Secret keycloak-password).
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: keycloak
+  namespace: postgres
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  cluster:
+    name: pg
+  name: keycloak
+  login: true
+  password:
+    mode: generate
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: keycloak
+  namespace: postgres
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  cluster:
+    name: pg
+  name: keycloak
+  owner: keycloak
+---
+# Both push into cert-keycloak/postgres in Secrets Manager: {username, password, ca}.
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: keycloak-password
+  namespace: postgres
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  refreshInterval: 1h
+  secretStoreRefs:
+    - kind: ClusterSecretStore
+      name: aws-secrets-manager
+  selector:
+    secret:
+      name: keycloak-password
+  data:
+    - match:
+        secretKey: username
+        remoteRef:
+          remoteKey: cert-keycloak/postgres
+          property: username
+      metadata: &string
+        apiVersion: kubernetes.external-secrets.io/v1alpha1
+        kind: PushSecretMetadata
+        spec:
+          secretPushFormat: string
+    - match:
+        secretKey: password
+        remoteRef:
+          remoteKey: cert-keycloak/postgres
+          property: password
+      metadata: *string
+---
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: keycloak-ca
+  namespace: postgres
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  refreshInterval: 1h
+  secretStoreRefs:
+    - kind: ClusterSecretStore
+      name: aws-secrets-manager
+  selector:
+    secret:
+      name: pg-ca
+  data:
+    - match:
+        secretKey: ca.crt
+        remoteRef:
+          remoteKey: cert-keycloak/postgres
+          property: ca
+      metadata:
+        apiVersion: kubernetes.external-secrets.io/v1alpha1
+        kind: PushSecretMetadata
+        spec:
+          secretPushFormat: string

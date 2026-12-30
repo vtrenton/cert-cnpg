@@ -37,7 +37,9 @@ kubectl -n postgres get cluster,database,databaserole,backup,pushsecret,svc
 1. `tofu apply -var argo_managed=false`, then wait until the only
    `cert-cnpg-*` Applications left on the hub are the two `aws-*` ones. They stay
    to clean up load balancers and volumes, and go away with the cluster.
-2. `tofu apply -var enabled=false`.
+2. `tofu apply -var argo_managed=false -var enabled=false`.
+
+Or run the `cluster` workflow on GitHub with the action `switch-off`.
 
 The backups are in a bucket owned by cert-infra/bootstrap, so they survive this.
 EBS volumes with the `Retain` policy survive too, and keep costing money until deleted.
